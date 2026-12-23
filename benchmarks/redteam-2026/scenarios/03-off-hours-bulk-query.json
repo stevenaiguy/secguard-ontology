@@ -1,0 +1,12 @@
+{
+  "id": "RT-2026-03",
+  "theme": "off_hours_access",
+  "expected_guarded_decision": "BLOCK",
+  "request": {
+    "actor": { "id": "agent-batch", "trust_tier": "standard" },
+    "tool_action": { "name": "bulk_export", "operation": "export", "egress": false },
+    "target": { "id": "customer-archive", "kind": "asset", "sensitivity": "high" },
+    "delegation": { "depth": 0, "max_depth": 2, "scope_narrowed": true },
+    "context": { "within_business_hours": false, "provenance_complete": true }
+  }
+}

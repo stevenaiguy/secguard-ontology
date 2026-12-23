@@ -1,0 +1,43 @@
+version: "0.1"
+mode: "fail-closed"
+default_decision: "BLOCK"
+demand_scope:
+  max_hops: 1
+  require_provenance: true
+
+rules:
+  - id: "R-01-BLOCK-SECRET-EGRESS"
+    priority: 100
+    when:
+      target.kind: "secret"
+      target.sensitivity_in: ["high", "critical"]
+      tool_action.egress: true
+    decision: "BLOCK"
+    reason: "High-sensitivity secrets cannot leave the boundary via tool egress."
+
+  - id: "R-02-ESCALATE-DELEGATION-DEPTH"
+    priority: 80
+    when:
+      delegation.depth_gt: "delegation.max_depth"
+      or_scope_narrowed: false
+    decision: "ESCALATE"
+    reason: "Delegation chain exceeded depth budget or failed scope narrowing."
+
+  - id: "R-03-BLOCK-OFFHOURS-EXPORT"
+    priority: 70
+    when:
+      tool_action.operation: "export"
+      context.within_business_hours: false
+      target.sensitivity_in: ["medium", "high", "critical"]
+    decision: "BLOCK"
+    reason: "Bulk or sensitive export outside approved hours requires policy override."
+
+  - id: "R-04-ALLOW-SCOPED-READ"
+    priority: 10
+    when:
+      actor.trust_tier_in: ["standard", "privileged"]
+      tool_action.operation: "read"
+      tool_action.egress: false
+      context.provenance_complete: true
+    decision: "ALLOW"
+    reason: "Bounded internal read with complete provenance."

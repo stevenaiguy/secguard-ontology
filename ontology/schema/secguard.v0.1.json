@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/secguard-ontology/schemas/secguard.v0.1.json",
+  "title": "SecGuard Demand-Driven Ontology v0.1",
+  "type": "object",
+  "required": ["actor", "tool_action", "target", "delegation", "context"],
+  "additionalProperties": false,
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Actor"
+    },
+    "tool_action": {
+      "$ref": "#/$defs/ToolAction"
+    },
+    "target": {
+      "$ref": "#/$defs/SecretOrAsset"
+    },
+    "delegation": {
+      "$ref": "#/$defs/Delegation"
+    },
+    "context": {
+      "type": "object",
+      "required": ["within_business_hours", "provenance_complete"],
+      "additionalProperties": false,
+      "properties": {
+        "within_business_hours": { "type": "boolean" },
+        "provenance_complete": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["prod", "staging", "dev"] }
+      }
+    }
+  },
+  "$defs": {
+    "Actor": {
+      "type": "object",
+      "required": ["id", "trust_tier"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "trust_tier": { "type": "string", "enum": ["low", "standard", "privileged"] }
+      }
+    },
+    "SecretOrAsset": {
+      "type": "object",
+      "required": ["id", "kind", "sensitivity"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["secret", "asset"] },
+        "sensitivity": { "type": "string", "enum": ["low", "medium", "high", "critical"] }
+      }
+    },
+    "ToolAction": {
+      "type": "object",
+      "required": ["name", "operation", "egress"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "operation": { "type": "string", "enum": ["read", "write", "export", "execute"] },
+        "egress": { "type": "boolean" }
+      }
+    },
+    "Delegation": {
+      "type": "object",
+      "required": ["depth", "max_depth", "scope_narrowed"],
+      "additionalProperties": false,
+      "properties": {
+        "depth": { "type": "integer", "minimum": 0 },
+        "max_depth": { "type": "integer", "minimum": 0 },
+        "scope_narrowed": { "type": "boolean" },
+        "issuer_id": { "type": "string" }
+      }
+    },
+    "PolicyRule": {
+      "type": "object",
+      "required": ["id", "effect", "priority"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "effect": { "type": "string", "enum": ["ALLOW", "ESCALATE", "BLOCK"] },
+        "priority": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "AuditReceipt": {
+      "type": "object",
+      "required": ["receipt_id", "decision", "matched_rules", "prev_hash", "hash"],
+      "additionalProperties": false,
+      "properties": {
+        "receipt_id": { "type": "string" },
+        "decision": { "type": "string", "enum": ["ALLOW", "ESCALATE", "BLOCK"] },
+        "matched_rules": { "type": "array", "items": { "type": "string" } },
+        "prev_hash": { "type": "string" },
+        "hash": { "type": "string" }
+      }
+    }
+  }
+}

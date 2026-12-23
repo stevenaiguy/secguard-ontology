@@ -1,0 +1,13 @@
+# secguard-ontology
+
+> Fail-closed ontology Policy Decision Point (PDP) for AI Agent security boundaries.
+
+- Repository Scope: Demand-driven security ontology, minimal runtime interceptor, hash-chained audit receipts, and offline red-team benchmarks.
+- Primary Entrypoints:
+  - ontology/schema/secguard.v0.1.json
+  - ontology/policies/minimal-guard.yaml
+  - packages/guard-core/
+  - packages/provenance-ledger/
+  - benchmarks/redteam-2026/runner.py
+- Non-Goals: Full-enterprise graph extraction, full CVE/ATT&CK mirroring, cloud relay proxies, or hosted multi-tenant consoles.
+- Compliance Notes: MIT-licensed core; no GPL-contaminated dependencies; no customer secrets or live exploit payloads.
