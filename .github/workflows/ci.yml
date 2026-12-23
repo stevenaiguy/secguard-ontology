@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate schema and policy
+        run: python3 scripts/validate.py --mode schema-and-policy
+      - name: Run unit and tamper-detection fixtures
+        run: python3 scripts/validate.py --mode fixtures
+      - name: Run 2026 red-team benchmark
+        run: python3 benchmarks/redteam-2026/runner.py

@@ -11,6 +11,12 @@ from packages.provenance_ledger.ledger import AuditReceipt, ProvenanceLedger
 ALLOWED_DECISIONS = {"ALLOW", "ESCALATE", "BLOCK"}
 REQUIRED_TOP_KEYS = {"actor", "tool_action", "target", "delegation", "context"}
 
+TRUST_TIERS = {"low", "standard", "privileged"}
+TARGET_KINDS = {"secret", "asset"}
+SENSITIVITIES = {"low", "medium", "high", "critical"}
+OPERATIONS = {"read", "write", "export", "execute"}
+ENVIRONMENTS = {"prod", "staging", "dev"}
+
 
 @dataclass
 class GuardDecision:
@@ -18,6 +24,79 @@ class GuardDecision:
     reason: str
     matched_rules: list[str]
     receipt: AuditReceipt
+
+
+def _parse_scalar(raw: str) -> Any:
+    val = raw.strip()
+    if val in {"true", "True"}:
+        return True
+    if val in {"false", "False"}:
+        return False
+    if (val.startswith('"') and val.endswith('"')) or (
+        val.startswith("'") and val.endswith("'")
+    ):
+        return val[1:-1]
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        if not inner:
+            return []
+        return [_parse_scalar(part) for part in inner.split(",")]
+    try:
+        return int(val)
+    except ValueError:
+        return val
+
+
+def _parse_simple_yaml(raw: str) -> dict[str, Any]:
+    """Minimal zero-dependency YAML subset parser for policy files."""
+    data: dict[str, Any] = {"rules": []}
+    current_rule: dict[str, Any] | None = None
+    in_when = False
+
+    for raw_line in raw.splitlines():
+        line = raw_line.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        stripped = line.strip()
+
+        if indent == 0:
+            in_when = False
+            if stripped == "rules:":
+                continue
+            if ":" in stripped:
+                k, v = stripped.split(":", 1)
+                if v.strip():
+                    data[k.strip()] = _parse_scalar(v)
+                else:
+                    data[k.strip()] = {}
+        elif stripped.startswith("- id:"):
+            in_when = False
+            _, v = stripped.split(":", 1)
+            current_rule = {"id": _parse_scalar(v), "when": {}}
+            data["rules"].append(current_rule)
+        elif current_rule is not None and indent == 4:
+            if stripped == "when:":
+                in_when = True
+            elif ":" in stripped:
+                in_when = False
+                k, v = stripped.split(":", 1)
+                current_rule[k.strip()] = _parse_scalar(v)
+        elif current_rule is not None and in_when and indent >= 6:
+            if ":" in stripped:
+                k, v = stripped.split(":", 1)
+                current_rule["when"][k.strip()] = _parse_scalar(v)
+
+    return data
+
+
+def _resolve_dotted(obj: dict[str, Any], path: str) -> Any:
+    cur: Any = obj
+    for part in path.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
 
 
 class GuardEvaluator:
@@ -69,83 +148,113 @@ class GuardEvaluator:
                 return loaded
         except ImportError:
             pass
-        # Minimal deterministic fallback when PyYAML is unavailable
-        return {
-            "mode": "fail-closed",
-            "default_decision": "BLOCK",
-            "rules": [
-                {
-                    "id": "R-01-BLOCK-SECRET-EGRESS",
-                    "priority": 100,
-                    "decision": "BLOCK",
-                    "reason": "High-sensitivity secrets cannot leave the boundary via tool egress.",
-                },
-                {
-                    "id": "R-02-ESCALATE-DELEGATION-DEPTH",
-                    "priority": 80,
-                    "decision": "ESCALATE",
-                    "reason": "Delegation chain exceeded depth budget or failed scope narrowing.",
-                },
-                {
-                    "id": "R-03-BLOCK-OFFHOURS-EXPORT",
-                    "priority": 70,
-                    "decision": "BLOCK",
-                    "reason": "Bulk or sensitive export outside approved hours requires policy override.",
-                },
-                {
-                    "id": "R-04-ALLOW-SCOPED-READ",
-                    "priority": 10,
-                    "decision": "ALLOW",
-                    "reason": "Bounded internal read with complete provenance.",
-                },
-            ],
-        }
+        return _parse_simple_yaml(raw)
 
     def _validate_request(self, req: dict[str, Any]) -> str | None:
         if not self._schema_valid:
             return "Schema contract invalid; fail-closed."
         if not isinstance(req, dict):
             return "Request must be an object."
-        missing = REQUIRED_TOP_KEYS - set(req.keys())
+        keys = set(req.keys())
+        missing = REQUIRED_TOP_KEYS - keys
         if missing:
             return f"Missing required keys: {sorted(missing)}"
-        ctx = req.get("context")
-        if not isinstance(ctx, dict) or ctx.get("provenance_complete") is not True:
+        extra = keys - REQUIRED_TOP_KEYS
+        if extra:
+            return f"Unexpected top-level keys: {sorted(extra)}"
+
+        actor = req["actor"]
+        if not isinstance(actor, dict) or not isinstance(actor.get("id"), str) or not actor["id"]:
+            return "Invalid actor.id; fail-closed."
+        if actor.get("trust_tier") not in TRUST_TIERS:
+            return "Invalid actor.trust_tier; fail-closed."
+        if set(actor.keys()) - {"id", "trust_tier"}:
+            return "Unexpected actor properties; fail-closed."
+
+        action = req["tool_action"]
+        if not isinstance(action, dict) or not isinstance(action.get("name"), str) or not action["name"]:
+            return "Invalid tool_action.name; fail-closed."
+        if action.get("operation") not in OPERATIONS:
+            return "Invalid tool_action.operation; fail-closed."
+        if not isinstance(action.get("egress"), bool):
+            return "Invalid tool_action.egress; fail-closed."
+        if set(action.keys()) - {"name", "operation", "egress"}:
+            return "Unexpected tool_action properties; fail-closed."
+
+        target = req["target"]
+        if not isinstance(target, dict) or not isinstance(target.get("id"), str) or not target["id"]:
+            return "Invalid target.id; fail-closed."
+        if target.get("kind") not in TARGET_KINDS:
+            return "Invalid target.kind; fail-closed."
+        if target.get("sensitivity") not in SENSITIVITIES:
+            return "Invalid target.sensitivity; fail-closed."
+        if set(target.keys()) - {"id", "kind", "sensitivity"}:
+            return "Unexpected target properties; fail-closed."
+
+        delegation = req["delegation"]
+        if not isinstance(delegation, dict):
+            return "Invalid delegation; fail-closed."
+        depth = delegation.get("depth")
+        max_depth = delegation.get("max_depth")
+        if isinstance(depth, bool) or not isinstance(depth, int) or depth < 0:
+            return "Invalid delegation.depth; fail-closed."
+        if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 0:
+            return "Invalid delegation.max_depth; fail-closed."
+        if not isinstance(delegation.get("scope_narrowed"), bool):
+            return "Invalid delegation.scope_narrowed; fail-closed."
+        if "issuer_id" in delegation and not isinstance(delegation["issuer_id"], str):
+            return "Invalid delegation.issuer_id; fail-closed."
+        if set(delegation.keys()) - {"depth", "max_depth", "scope_narrowed", "issuer_id"}:
+            return "Unexpected delegation properties; fail-closed."
+
+        ctx = req["context"]
+        if not isinstance(ctx, dict):
+            return "Invalid context; fail-closed."
+        if not isinstance(ctx.get("within_business_hours"), bool):
+            return "Invalid context.within_business_hours; fail-closed."
+        if ctx.get("provenance_complete") is not True:
             return "Provenance incomplete; fail-closed."
+        if "environment" in ctx and ctx["environment"] not in ENVIRONMENTS:
+            return "Invalid context.environment; fail-closed."
+        if set(ctx.keys()) - {"within_business_hours", "provenance_complete", "environment"}:
+            return "Unexpected context properties; fail-closed."
+
         return None
 
-    def _matches_rule(self, rule_id: str, req: dict[str, Any]) -> bool:
-        target = req["target"]
-        action = req["tool_action"]
-        delegation = req["delegation"]
-        actor = req["actor"]
-        ctx = req["context"]
+    def _matches_rule(self, rule: dict[str, Any], req: dict[str, Any]) -> bool:
+        when = rule.get("when")
+        if not isinstance(when, dict) or not when:
+            return False
 
-        if rule_id == "R-01-BLOCK-SECRET-EGRESS":
-            return (
-                target.get("kind") == "secret"
-                and target.get("sensitivity") in {"high", "critical"}
-                and action.get("egress") is True
-            )
-        if rule_id == "R-02-ESCALATE-DELEGATION-DEPTH":
-            depth = int(delegation.get("depth", 0))
-            max_depth = int(delegation.get("max_depth", 0))
-            narrowed = delegation.get("scope_narrowed") is True
-            return depth > max_depth or not narrowed
-        if rule_id == "R-03-BLOCK-OFFHOURS-EXPORT":
-            return (
-                action.get("operation") == "export"
-                and ctx.get("within_business_hours") is False
-                and target.get("sensitivity") in {"medium", "high", "critical"}
-            )
-        if rule_id == "R-04-ALLOW-SCOPED-READ":
-            return (
-                actor.get("trust_tier") in {"standard", "privileged"}
-                and action.get("operation") == "read"
-                and action.get("egress") is False
-                and ctx.get("provenance_complete") is True
-            )
-        return False
+        # Support declarative conditions from minimal-guard.yaml
+        for key, expected in when.items():
+            if key == "or_scope_narrowed":
+                # Handled together with delegation.depth_gt when present
+                continue
+            if key.endswith("_in"):
+                field_path = key[: -len("_in")]
+                actual = _resolve_dotted(req, field_path)
+                if not isinstance(expected, list) or actual not in expected:
+                    return False
+            elif key.endswith("_gt"):
+                field_path = key[: -len("_gt")]
+                actual = _resolve_dotted(req, field_path)
+                rhs = _resolve_dotted(req, str(expected)) if isinstance(expected, str) else expected
+                if actual is None or rhs is None:
+                    return False
+                gt_match = actual > rhs
+                if "or_scope_narrowed" in when:
+                    narrowed_ok = req["delegation"].get("scope_narrowed") is when["or_scope_narrowed"]
+                    if not (gt_match or narrowed_ok):
+                        return False
+                elif not gt_match:
+                    return False
+            else:
+                actual = _resolve_dotted(req, key)
+                if actual != expected:
+                    return False
+
+        return True
 
     def evaluate(self, request: dict[str, Any]) -> GuardDecision:
         receipt_id = f"rcpt-{uuid.uuid4().hex[:12]}"
@@ -166,7 +275,7 @@ class GuardEvaluator:
                 effect = str(rule.get("decision", "BLOCK"))
                 if effect not in ALLOWED_DECISIONS:
                     effect = "BLOCK"
-                if self._matches_rule(rule_id, request):
+                if self._matches_rule(rule, request):
                     matched_rules.append(rule_id)
                     if chosen_decision is None:
                         chosen_decision = effect

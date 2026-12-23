@@ -50,18 +50,20 @@ secguard-ontology/
 │   ├── policies/minimal-guard.yaml
 │   └── mappings/ocsf-to-fact.yaml
 ├── packages/
-│   ├── guard-core/
-│   ├── provenance-ledger/
-│   └── adapters/cli-hook/
+│   ├── guard_core/
+│   └── provenance_ledger/
 ├── benchmarks/redteam-2026/
 │   ├── runner.py
 │   └── scenarios/
-├── overlays-example/
 └── docs/
-    ├── architecture.md
     ├── contest-2027-mapping.md
     └── adr/0001-fail-closed-demand-ontology.md
 ```
+
+## Scope & Limitations (v0.1)
+
+- **What v0.1 enforces:** Deterministic structural schema validation, fail-closed policy evaluation (`ALLOW | ESCALATE | BLOCK`), and SHA-256 hash-chained `AuditReceipt` verification.
+- **What v0.1 does not do:** Semantic prompt-injection classification on raw natural language (upstream adapters must extract structured `ToolAction` / `SecretOrAsset` / `Delegation` facts), multi-tenant RBAC, or enterprise SSO (`OIDC` / `SAML` / `LDAP`).
 
 ## License
 

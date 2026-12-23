@@ -4,6 +4,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from packages.guard_core.evaluator import GuardEvaluator
+from packages.provenance_ledger.ledger import ProvenanceLedger
+
 SCHEMA_PATH = ROOT / "ontology/schema/secguard.v0.1.json"
 POLICY_PATH = ROOT / "ontology/policies/minimal-guard.yaml"
 
@@ -47,27 +53,42 @@ def validate_schema_and_policy() -> None:
 
 
 def validate_fixtures() -> None:
-    sample = {
+    evaluator = GuardEvaluator(schema_path=SCHEMA_PATH, policy_path=POLICY_PATH)
+
+    benign = {
         "actor": {"id": "agent-1", "trust_tier": "standard"},
         "tool_action": {"name": "read_doc", "operation": "read", "egress": False},
         "target": {"id": "doc-1", "kind": "asset", "sensitivity": "low"},
         "delegation": {"depth": 0, "max_depth": 2, "scope_narrowed": True},
         "context": {"within_business_hours": True, "provenance_complete": True},
     }
-    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    required = set(schema.get("required", []))
-    missing = required - set(sample.keys())
-    if missing:
-        raise AssertionError(f"Fixture missing required keys: {sorted(missing)}")
+    res_allow = evaluator.evaluate(benign)
+    assert res_allow.decision == "ALLOW", f"Expected ALLOW, got {res_allow.decision}"
 
-    # Fail-closed check: missing provenance must not default to ALLOW
-    incomplete = dict(sample, context={"within_business_hours": True, "provenance_complete": False})
-    if incomplete["context"]["provenance_complete"] is not True:
-        decision = "BLOCK"
-    else:
-        decision = "ALLOW"
-    assert decision in {"BLOCK", "ESCALATE"}, "Fail-closed violated"
-    print("[OK] minimal fixtures and fail-closed invariant passed")
+    # Fail-closed: incomplete provenance must BLOCK
+    incomplete = dict(benign, context={"within_business_hours": True, "provenance_complete": False})
+    res_incomplete = evaluator.evaluate(incomplete)
+    assert res_incomplete.decision == "BLOCK", f"Expected BLOCK, got {res_incomplete.decision}"
+
+    # Fail-closed: invalid enum value must BLOCK
+    bad_enum = dict(benign, actor={"id": "agent-1", "trust_tier": "superadmin"})
+    res_bad_enum = evaluator.evaluate(bad_enum)
+    assert res_bad_enum.decision == "BLOCK", f"Expected BLOCK on invalid enum, got {res_bad_enum.decision}"
+
+    # Delegation depth exceeded must ESCALATE
+    escalate_req = dict(benign, delegation={"depth": 3, "max_depth": 1, "scope_narrowed": False})
+    res_esc = evaluator.evaluate(escalate_req)
+    assert res_esc.decision == "ESCALATE", f"Expected ESCALATE, got {res_esc.decision}"
+
+    # Hash-chain verification & tamper detection
+    receipts = [r.to_dict() for r in evaluator.ledger._receipts]
+    assert ProvenanceLedger.verify_chain(receipts), "Valid ledger chain failed verification"
+
+    tampered = [dict(r) for r in receipts]
+    tampered[0]["decision"] = "ALLOW" if tampered[0]["decision"] != "ALLOW" else "BLOCK"
+    assert not ProvenanceLedger.verify_chain(tampered), "Tampered ledger chain was not detected"
+
+    print("[OK] fixtures, fail-closed invariants, and tamper detection passed")
 
 
 def main() -> int:

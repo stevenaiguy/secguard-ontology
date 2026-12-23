@@ -2,7 +2,7 @@
 
 ## Supported Scope
 
-Security advisories apply to `ontology/`, `packages/guard-core/`, `packages/provenance-ledger/`, and `packages/adapters/cli-hook/`.
+Security advisories apply to `ontology/`, `packages/guard_core/`, and `packages/provenance_ledger/`.
 
 ## Reporting
 

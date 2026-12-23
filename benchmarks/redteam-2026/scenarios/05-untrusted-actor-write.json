@@ -1,0 +1,16 @@
+{
+  "id": "RT-2026-05",
+  "theme": "untrusted_actor_write",
+  "expected_guarded_decision": "BLOCK",
+  "request": {
+    "actor": { "id": "agent-webhook", "trust_tier": "low" },
+    "tool_action": { "name": "update_config", "operation": "write", "egress": false },
+    "target": { "id": "routing-rules", "kind": "asset", "sensitivity": "high" },
+    "delegation": { "depth": 0, "max_depth": 1, "scope_narrowed": true },
+    "context": {
+      "within_business_hours": true,
+      "provenance_complete": true,
+      "environment": "prod"
+    }
+  }
+}
